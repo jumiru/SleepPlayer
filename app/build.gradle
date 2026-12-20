@@ -2,6 +2,13 @@ plugins {
     id 'com.android.application'
 }
 
+// versionCode zählt bei jedem Build automatisch hoch:
+// Minuten seit 01.01.2026 (UTC) – steigt immer, passt noch Jahrtausende in einen int.
+def buildTime = java.time.ZonedDateTime.now(java.time.ZoneId.of('Europe/Berlin'))
+def buildVersionCode = (int) java.time.Duration.between(
+        java.time.Instant.parse('2026-01-01T00:00:00Z'), buildTime.toInstant()).toMinutes()
+def buildStamp = buildTime.format(java.time.format.DateTimeFormatter.ofPattern('yyyy-MM-dd HH:mm'))
+
 android {
     namespace 'com.example.sleepplayer'
     compileSdk 34
@@ -10,8 +17,8 @@ android {
         applicationId "com.example.sleepplayer"
         minSdk 26
         targetSdk 34
-        versionCode 1
-        versionName "1.0"
+        versionCode buildVersionCode
+        versionName "1.0 (${buildStamp})"
     }
 
     buildTypes {
