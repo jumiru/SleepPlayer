@@ -18,6 +18,16 @@
     <string name="settings_folder_select">Ordner wählen…</string>
     <string name="settings_folder_clear">Ordner-Filter zurücksetzen</string>
 
+    <!-- Schlaf-Verlauf -->
+    <string name="history_title">Schlaf-Verlauf</string>
+    <string name="history_empty">Noch keine Daten.\n\nAb jetzt wird jede Wiedergabe aufgezeichnet und erscheint hier.</string>
+    <string name="history_empty_range">In diesem Zeitraum wurde nichts abgespielt.</string>
+    <string name="history_range_7">7</string>
+    <string name="history_range_30">30</string>
+    <string name="history_range_90">90</string>
+    <string name="history_range_all">Alle</string>
+    <string name="history_range_label">Nächte:</string>
+
     <!-- Volume -->
     <string name="volume">Lautstärke</string>
     <string name="volume_label">Lautstärke: %d%%</string>

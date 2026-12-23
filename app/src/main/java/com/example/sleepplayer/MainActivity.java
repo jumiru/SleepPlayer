@@ -540,6 +540,8 @@ public class MainActivity extends AppCompatActivity
 
     private void setupSettingsButton() {
         btnSettings.setOnClickListener(v -> openSettingsActivity());
+        findViewById(R.id.btnHistory).setOnClickListener(v ->
+                startActivity(new Intent(this, HistoryActivity.class)));
     }
 
     private void openSettingsActivity() {

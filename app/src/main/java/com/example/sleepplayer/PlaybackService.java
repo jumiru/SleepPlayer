@@ -72,6 +72,8 @@ public class PlaybackService extends Service {
     private TrackSelector trackSelector;
     private PrefsManager prefsManager;
     private MeditationLog meditationLog;
+    /** Dauerhafte Historie für Schlaf-Verlauf und Statistik. */
+    private PlaybackHistory history;
 
     private CountDownTimer sleepTimer;
     private long timerMillisRemaining = 0;
@@ -172,7 +174,7 @@ public class PlaybackService extends Service {
             }
 
             Log.d(TAG, "Kopfhörer entfernt – stoppe Wiedergabe und Meditation");
-            stopAllPlaybackAndMeditation();
+            stopAllPlaybackAndMeditation(PlaybackHistory.EndReason.OUTPUT_REMOVED);
         }
     };
 
@@ -193,6 +195,7 @@ public class PlaybackService extends Service {
 
         prefsManager = new PrefsManager(this);
         meditationLog = new MeditationLog(this);
+        history = PlaybackHistory.getInstance(this);
         trackSelector = new TrackSelector(this);
         audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
         normalizationStore = new NormalizationStore(this);
@@ -212,6 +215,7 @@ public class PlaybackService extends Service {
             @Override
             public void onMeditationFinished() {
                 Log.d(TAG, "Meditation beendet");
+                history.endMeditation(PlaybackHistory.EndReason.COMPLETED);
                 if (callback != null) {
                     callback.onMeditationStateChanged(false,
                             MeditationController.Phase.FINISHED, 0);
@@ -354,6 +358,8 @@ public class PlaybackService extends Service {
         ioExecutor.shutdownNow();
         stopSleepHeartbeat();
         stopTimerInternal();
+        history.endMusic(PlaybackHistory.EndReason.ABORTED);
+        history.endMeditation(PlaybackHistory.EndReason.ABORTED);
         releaseMediaPlayer();
         if (ttsHelper != null) {
             ttsHelper.release();
@@ -522,6 +528,7 @@ public class PlaybackService extends Service {
                 mp.start();
                 isPlaying = true;
                 currentTrack = track;
+                history.startMusic(track);
 
                 updatePlaybackState(PlaybackStateCompat.STATE_PLAYING);
                 updateMediaMetadata(track);
@@ -546,6 +553,7 @@ public class PlaybackService extends Service {
                     return;
                 }
                 Log.d(TAG, "onCompletion: '" + track.title + "' fertig – nächster Track");
+                history.endMusic(PlaybackHistory.EndReason.TRACK_END);
                 startRandomPlayback();
             });
 
@@ -556,6 +564,7 @@ public class PlaybackService extends Service {
                     Log.w(TAG, "onError: Player wurde bereits ersetzt, ignoriere");
                     return true;
                 }
+                history.endMusic(PlaybackHistory.EndReason.ERROR);
                 // Bei Fehler: nächsten Track versuchen
                 startRandomPlayback();
                 return true;
@@ -637,8 +646,13 @@ public class PlaybackService extends Service {
      * Pausiert die Wiedergabe.
      */
     public void pausePlayback() {
-        Log.d(TAG, "pausePlayback() – isPlaying=" + isPlaying);
+        pausePlayback(PlaybackHistory.EndReason.PAUSE);
+    }
+
+    private void pausePlayback(PlaybackHistory.EndReason reason) {
+        Log.d(TAG, "pausePlayback() – isPlaying=" + isPlaying + ", Grund=" + reason);
         if (mediaPlayer != null && isPlaying) {
+            history.endMusic(reason);
             try {
                 mediaPlayer.pause();
             } catch (IllegalStateException e) {
@@ -693,6 +707,7 @@ public class PlaybackService extends Service {
                 return;
             }
             isPlaying = true;
+            history.startMusic(currentTrack);
             // WakeLock wieder acquirieren da wir aktiv spielen
             acquireServiceWakeLock();
             updatePlaybackState(PlaybackStateCompat.STATE_PLAYING);
@@ -713,6 +728,7 @@ public class PlaybackService extends Service {
      */
     public void stopPlayback() {
         Log.d(TAG, "stopPlayback()");
+        history.endMusic(PlaybackHistory.EndReason.STOP);
         stopSleepHeartbeat();
         stopTimerInternal();
         releaseMediaPlayer();
@@ -734,7 +750,13 @@ public class PlaybackService extends Service {
 
     /** Stoppt sowohl Track-Wiedergabe als auch Meditation und beendet den Service. */
     public void stopAllPlaybackAndMeditation() {
-        Log.d(TAG, "stopAllPlaybackAndMeditation()");
+        stopAllPlaybackAndMeditation(PlaybackHistory.EndReason.STOP);
+    }
+
+    private void stopAllPlaybackAndMeditation(PlaybackHistory.EndReason reason) {
+        Log.d(TAG, "stopAllPlaybackAndMeditation() – Grund=" + reason);
+        history.endMusic(reason);
+        history.endMeditation(reason);
         stopSleepHeartbeat();
 
         boolean wasMeditating = isMeditating();
@@ -830,13 +852,14 @@ public class PlaybackService extends Service {
 
         // Musik anhalten und Audio-Focus freigeben, damit Meditations-Töne ungestört spielen
         if (isPlaying) {
-            pausePlayback();
+            pausePlayback(PlaybackHistory.EndReason.MEDITATION);
         }
         abandonAudioFocus();
 
         // Lautstärke: mindestens 30%, damit die Töne deutlich hörbar sind
         float vol = Math.max(0.30f, currentVolume);
         meditationController.start(vol);
+        history.startMeditation();
 
         // Sitzung für heute loggen
         meditationLog.logToday();
@@ -855,6 +878,7 @@ public class PlaybackService extends Service {
         }
         int cycle = meditationController.getCycleCount();
         meditationController.stop();
+        history.endMeditation(PlaybackHistory.EndReason.PAUSE);
         if (callback != null) {
             callback.onMeditationStateChanged(false,
                     MeditationController.Phase.FINISHED, cycle);
@@ -957,7 +981,7 @@ public class PlaybackService extends Service {
                 }
 
                 // Wiedergabe pausieren (nicht komplett stoppen)
-                pausePlayback();
+                pausePlayback(PlaybackHistory.EndReason.TIMER);
 
                 // WakeLock freigeben: als Foreground-Service bleiben wir am Leben,
                 // der Lock ist im Schlafmodus unnötig und würde den Akku belasten.
@@ -1077,6 +1101,8 @@ public class PlaybackService extends Service {
     private void releaseMediaPlayer() {
         if (mediaPlayer != null) {
             Log.d(TAG, "releaseMediaPlayer()");
+            // Greift nur, wenn der Aufrufer keinen genaueren Grund gemeldet hat
+            history.endMusic(PlaybackHistory.EndReason.TRACK_CHANGE);
             try {
                 if (mediaPlayer.isPlaying()) {
                     mediaPlayer.stop();
@@ -1124,10 +1150,10 @@ public class PlaybackService extends Service {
                 + " | isMeditating=" + isMeditating());
         switch (focusChange) {
             case AudioManager.AUDIOFOCUS_LOSS:
-                pausePlayback();
+                pausePlayback(PlaybackHistory.EndReason.FOCUS_LOSS);
                 break;
             case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT:
-                pausePlayback();
+                pausePlayback(PlaybackHistory.EndReason.FOCUS_LOSS);
                 break;
             case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK:
                 if (mediaPlayer != null) {
